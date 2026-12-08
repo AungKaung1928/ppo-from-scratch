@@ -392,5 +392,13 @@ else:
     check("Results row step-2 K on MuJoCo", f"| step-2 `K` on the MuJoCo plant | mean return, 100 episodes | **{m5:.1f}** | "
           f"bang-bang and continuous, min {lo5} |" in LINES, (m5, lo5))
 
+# README.md plot alt text: per-ablation medians in thousands, 1 decimal, plus no_clip solved count
+alt = SHORT.split('alt="', 1)[1].split('"', 1)[0]
+for tag, label in (("baseline", "baseline"), ("no_advnorm", "no advantage normalisation"),
+                   ("no_gae", "no GAE"), ("no_clip", "no ratio clipping")):
+    k = f"{label} {study[tag]['stt_median'] / 1000:.1f}k"
+    check(f"README alt text {tag}", k in alt, k)
+check("README alt text no_clip solved", f"with {study['no_clip']['solved']}/{study['no_clip']['n']} solved" in alt, alt)
+
 print(f"\n{'FAILED: ' + ', '.join(FAILED) if FAILED else 'all passed'}")
 raise SystemExit(1 if FAILED else 0)
