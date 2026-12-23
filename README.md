@@ -24,7 +24,7 @@ Linux, Python 3.10+ (Ubuntu: the `python3-venv` package), CPU only, one core.
 git clone <this repo URL>
 cd ppo-from-scratch
 python3 -m venv .venv && . .venv/bin/activate                       # first time only
-pip install torch --index-url https://download.pytorch.org/whl/cpu   # first time only
+pip install torch==2.14.0 --index-url https://download.pytorch.org/whl/cpu   # first time only; 2.14.0 repeats the committed seed 0 run (61,024 steps), 2.16.0 gave 60,248
 pip install -r requirements.txt                                     # first time only
 python lqr.py              # LQR baseline, ~5 s on an idle core: 866 Riccati sweeps, 7 checks
 python ppo.py --seed 0     # one 150k-step PPO run, ~11 s on an idle core, greedy eval 500.0
