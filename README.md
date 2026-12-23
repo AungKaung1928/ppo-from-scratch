@@ -38,6 +38,15 @@ Seed study, ablations, basin comparison and the MuJoCo step: [docs/DETAILS.md#ru
 3. `ppo.py`: PPO with GAE, ratio clipping and advantage normalisation; `study.py` runs 16 seeds per ablation.
 4. `compare.py`: the largest initial velocity each controller recovers from.
 
+The trained policies (`.pt`) are not in git, so train before the two commands that load them. Both training lines also rewrite tracked JSON files; `git checkout runs` restores those and keeps the `.pt` files.
+
+```bash
+python study.py --mode seeds                  # all 16 seeds, for: python compare.py
+python ppo.py --seed 0 --out runs/study       # one seed, for: python visualize.py --controller ppo
+```
+
+`visualize.py` also needs `pip install mujoco` (and `matplotlib` for `--record`).
+
 ## License
 
 MIT, see LICENSE.

@@ -612,6 +612,7 @@ number in this repo is measured against the numpy one.
 
 ```bash
 python visualize.py --controller lqr
+python ppo.py --seed 0 --out runs/study                      # first: .pt files are not in git
 python visualize.py --controller ppo --ckpt runs/study/baseline_seed0.pt
 python visualize.py --controller random                      # dies in ~20 steps
 python visualize.py --controller lqr --record out/frames     # offscreen, no window
@@ -619,7 +620,8 @@ python visualize.py --controller lqr --record out/frames     # offscreen, no win
 
 ### Reproducing the basin result in three windows
 
-Same disturbance, applied from the exact origin, no random init:
+Same disturbance, applied from the exact origin, no random init. Train seeds 0 and 2 first
+(`python ppo.py --seed 2 --out runs/study`, same for 0); `git checkout runs` then restores the tracked JSON:
 
 ```bash
 python visualize.py --controller lqr --zero-init --theta-dot0 1.5
@@ -908,7 +910,7 @@ python verify_env.py          # step 1, ~6 s, one core
 python lqr.py                 # step 2, ~5 s, one core
 python ppo.py --seed 0        # step 3, one 150k-step run, ~11 s
 python study.py --mode all    # steps 3-5, 96 runs, ~8 min, 4-way parallel
-python compare.py             # LQR vs PPO basin comparison, ~3 min
+python compare.py             # LQR vs PPO basin comparison, ~3 min; needs the study.py line above (.pt files are not in git)
 python visualize.py --controller lqr        # MuJoCo viewer
 python mj_cartpole.py         # step 6 env, 6/6 checks, ~2 min
 python ppo_continuous.py --seed 0                            # one Gaussian run
