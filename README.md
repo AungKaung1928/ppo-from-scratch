@@ -2,17 +2,19 @@
 
 PPO written from scratch on a hand-written cart-pole, measured against an LQR controller solved in closed form: both reach 500.0, but PPO spends 62,144 environment steps (median, 16 seeds) and its recovery basin is half the LQR's.
 
-<img src="docs/ablation.png" width="720" alt="Steps to the return threshold per PPO ablation, median and IQR over 16 seeds: baseline 62.1k, no advantage normalisation 64.9k, no GAE 68.9k, no ratio clipping 145.4k with 8/16 solved">
+<img src="docs/ablation.png" width="720" alt="Steps to the return threshold per PPO ablation, median and IQR over 16 seeds: baseline 62.1k, no advantage normalisation 64.9k, no GAE 68.9k, no ratio clipping at least 140.7k with 8/16 solved">
 
 | method | metric | value | condition |
 |---|---|---|---|
 | sign-projected LQR | mean return, 100 consecutive episodes | **500.0** | 0 environment steps, steps-to-threshold 0 |
 | PPO baseline (discrete) | steps-to-threshold, median | **62,144** | IQR [60,442, 63,448], 16/16 solved, 150k budget |
-| **no ratio clipping** | steps-to-threshold, median | **145,368 (2.34x)** | **8/16** solved, p 0.0001 |
+| **no ratio clipping** | steps-to-threshold, median | **≥140,736 (≥2.26x)** | **8/16** solved, p 0.0001 |
 | LQR vs PPO basin | critical `theta_dot0` | **2.169** vs 1.082 rad/s | PPO median over 16 seeds, best 2.004 |
 | PPO continuous (Gaussian) | steps-to-threshold, median | **63,748** | IQR [62,008, 65,636], 16/16, 2.6% over discrete |
 
-Only ratio clipping matters (2.34x without it); the basin gap is the negative finding. No gymnasium, no RL library, no scipy. Every table, the ablations and the MuJoCo step: [docs/DETAILS.md](docs/DETAILS.md). Walkthrough: https://aungkaung1928.github.io/projects/ppo-from-scratch.html
+Ratio clipping matters most: without it 8 of 16 seeds solve, at 2.26x the steps or more. GAE is worth about 11% of the steps (p 0.0007); advantage normalisation is not resolved (p 0.054). The basin gap is the negative finding. No gymnasium, no RL library, no scipy. Every table, the ablations and the MuJoCo step: [docs/DETAILS.md](docs/DETAILS.md). Walkthrough: https://aungkaung1928.github.io/projects/ppo-from-scratch.html
+
+Corrected 2026-12-23: this said "only ratio clipping matters" and gave 145,368 steps (2.34x) without it. The repo's own no-GAE result contradicts the first; the second averaged a real run with the placeholder for unsolved runs.
 
 ## Quick start
 

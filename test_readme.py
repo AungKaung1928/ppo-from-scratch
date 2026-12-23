@@ -30,6 +30,16 @@ study = {r["tag"]: r for r in S["study"]}
 sig = {r["tag"]: r for r in S["significance"]}
 
 
+def med_txt(r):
+    """A median, or its lower bound when half the seeds or more are unsolved."""
+    return f"{r['stt_median']:,.0f}" if r["stt_median"] else f"≥{r['stt_median_at_least']:,.0f}"
+
+
+def ratio_txt(s):
+    """Floor for a bound: rounding a lower bound up would claim too much."""
+    return f"{s['ratio']:.2f}x" if s["ratio"] else f"≥{int(s['ratio_at_least'] * 100) / 100:.2f}x"
+
+
 def line(prefix, metric):
     for l in LINES:
         if l.startswith(f"| {prefix} | {metric}"):
@@ -40,7 +50,7 @@ def line(prefix, metric):
 for l in SHORT.splitlines():
     if l.startswith("| ") and not l.startswith("| method |"):
         check(f"short row {l.split('|')[1].strip()}", l in LINES, l)
-for n in ("62,144", "500.0", "2.34x"):
+for n in ("62,144", "500.0", "2.26x"):
     check(f"short README number {n}", n in SHORT, n)
 
 b = study["baseline"]
@@ -56,7 +66,7 @@ for tag, label, pfmt in (("no_advnorm", "no advantage normalisation", "permutati
                          ("no_clip", "**no ratio clipping**", "p {:.4f}")):
     r, s = study[tag], sig[tag]
     l = line(label, "steps-to-threshold")
-    check(f"{tag} median + ratio", f"{r['stt_median']:,.0f} ({s['ratio']:.2f}x)" in l, l)
+    check(f"{tag} median + ratio", f"{med_txt(r)} ({ratio_txt(s)})" in l, l)
     check(f"{tag} solved", f"{r['solved']}/{r['n']}" in l)
     check(f"{tag} p-value", pfmt.format(s["p"]) in l, pfmt.format(s["p"]))
 
@@ -65,9 +75,9 @@ STEP5 = {l.replace("**", "") for l in LINES}
 for tag, label in (("baseline", "baseline"), ("no_advnorm", "no advantage normalisation"),
                    ("no_gae", "no GAE (lambda = 1)"), ("no_clip", "no ratio clipping")):
     r = study[tag]
-    tail = "1.00x | — |" if tag == "baseline" else f"{sig[tag]['ratio']:.2f}x | " + (
+    tail = "1.00x | — |" if tag == "baseline" else f"{ratio_txt(sig[tag])} | " + (
         f"{sig[tag]['p']:.3f} |" if tag == "no_advnorm" else f"{sig[tag]['p']:.4f} |")
-    row5 = f"| {label} | {r['solved']}/{r['n']} | {r['stt_median']:,.0f} | {tail}"
+    row5 = f"| {label} | {r['solved']}/{r['n']} | {med_txt(r)} | {tail}"
     check(f"step-5 table row {tag}", row5 in STEP5, row5)
 
 # step 6, continuous actions: rows vs runs_c/summary.json
@@ -94,7 +104,7 @@ for tag, label in (("no_advnorm", "no advantage normalisation"), ("no_gae", "no 
     l = CTAB[label]
     check(f"continuous {tag} ablation", f"| {r['solved']}/{r['n']} | {r['stt_median']:,.0f} | {s['ratio']:.2f}x |" in l, l)
 l = CTAB["**no ratio clipping**"]
-check("continuous no_clip ablation", f"**{csig['no_clip']['ratio']:.2f}x** | {csig['no_clip']['p']:.4f}" in l, l)
+check("continuous no_clip ablation", f"**{ratio_txt(csig['no_clip'])}** | {csig['no_clip']['p']:.4f}" in l, l)
 for tag, label in (("baseline", "baseline"), ("no_advnorm", "no advantage normalisation"),
                    ("no_gae", "no GAE (lambda = 1)"), ("no_clip", "**no ratio clipping**")):
     r = cstudy[tag]
@@ -116,8 +126,8 @@ for label, tag, dp, cp in (("no advantage normalisation", "no_advnorm", "{:.3f}"
     row = (f"| {label} | {sig[tag]['ratio']:.2f}x, {study[tag]['solved']}/{study[tag]['n']}, p={dp.format(sig[tag]['p'])} | "
            f"{csig[tag]['ratio']:.2f}x, {cstudy[tag]['solved']}/{cstudy[tag]['n']}, p={cp.format(csig[tag]['p'])} |")
     check(f"side-by-side {tag}", row in LINES, row)
-row = (f"| **no ratio clipping** | **{sig['no_clip']['ratio']:.2f}x, {study['no_clip']['solved']}/{study['no_clip']['n']} solved** | "
-       f"**{csig['no_clip']['ratio']:.2f}x, {cn['solved']}/{cn['n']} solved** |")
+row = (f"| **no ratio clipping** | **{ratio_txt(sig['no_clip'])}, {study['no_clip']['solved']}/{study['no_clip']['n']} solved** | "
+       f"**{ratio_txt(csig['no_clip'])}, {cn['solved']}/{cn['n']} solved** |")
 check("side-by-side no_clip", row in LINES, row)
 
 with open(os.path.join(HERE, "runs", "compare.json")) as f:
@@ -175,6 +185,16 @@ for tag, label in (("no_gae", "no GAE"), ("no_advnorm", "no advantage normalisat
 import numpy as np  # noqa: E402
 
 
+def quantile(rs, cap, q):
+    """(value, None) between solved runs, else (None, lower bound). Written apart from study.censored_quantile."""
+    done = sorted(r["steps_to_threshold"] for r in rs if r["solved"])
+    pos = q / 100 * (len(rs) - 1)
+    i, frac = int(pos), pos % 1
+    if i + (frac > 0) < len(done):
+        return float(done[i] + (frac * (done[i + 1] - done[i]) if frac else 0)), None
+    return None, float(done[i] if i < len(done) else cap)
+
+
 def check_summary_from_raw(runs, rows):
     for tag, row in rows.items():
         rs = []
@@ -182,9 +202,9 @@ def check_summary_from_raw(runs, rows):
             with open(os.path.join(HERE, runs, "study", f"{tag}_seed{s}.json")) as f:
                 rs.append(json.load(f))
         cap = rs[0]["config"]["total_timesteps"]
-        q1, med, q3 = np.percentile([r["steps_to_threshold"] if r["solved"] else cap + 1 for r in rs], [25, 50, 75])
-        calc = {"solved": sum(r["solved"] for r in rs), "stt_median": None if med > cap else float(med),
-                "stt_q1": None if q1 > cap else float(q1), "stt_q3": None if q3 > cap else float(q3),
+        (q1, _), (med, at_least), (q3, _) = (quantile(rs, cap, q) for q in (25, 50, 75))
+        calc = {"solved": sum(r["solved"] for r in rs), "stt_median": med, "stt_median_at_least": at_least,
+                "stt_q1": q1, "stt_q3": q3,
                 "greedy_median": float(np.median([r["greedy_eval_mean"] for r in rs])),
                 "greedy_min": float(min(r["greedy_eval_mean"] for r in rs))}
         if "saturation_median" in row:      # continuous family only
@@ -225,8 +245,10 @@ for row4 in (f"| solved (>=475 over 100 consecutive episodes) | **{b['solved']}/
 (head,) = [x for x in SHORT.splitlines() if x.startswith("PPO written from scratch")]
 check("short README headline", f"both reach {LQ['mean_return_100']:.1f}, but PPO spends {b['stt_median']:,.0f} environment steps "
       f"(median, {b['n']} seeds) and its recovery basin is half the LQR's" in head and 0.45 < t[1] / t[0] < 0.55, head)
-(clip,) = [x for x in SHORT.splitlines() if x.startswith("Only ratio clipping matters")]
-check("short README clipping sentence", f"({sig['no_clip']['ratio']:.2f}x without it)" in clip, clip)
+(clip,) = [x for x in SHORT.splitlines() if x.startswith("Ratio clipping matters most")]
+check("short README clipping sentence", f"without it {study['no_clip']['solved']} of {study['no_clip']['n']} seeds solve, at {ratio_txt(sig['no_clip'])[1:]} the steps or more" in clip
+      and f"about {100 * (sig['no_gae']['ratio'] - 1):.0f}% of the steps (p {sig['no_gae']['p']:.4f})" in clip
+      and f"not resolved (p {sig['no_advnorm']['p']:.3f})" in clip and sig["no_gae"]["p"] < 0.05 < sig["no_advnorm"]["p"], clip)
 
 # step-2 LQR tables vs lqr_baseline.json (results, basin per controller, Q sensitivity) and compare.json (widened)
 for metric, cell in (("mean return, 100 consecutive episodes", f"**{LQ['mean_return_100']:.1f}**"),
@@ -249,7 +271,7 @@ for k in ("1.0", "1.5", "2.0", "2.5"):
     l = line(f"U(-{k}, {k})", "")
     check(f"LQR widened {k} failures", l.endswith(f"| {C['widened'][k]['lqr']} |"), l)
 
-# hyperparameter search table vs runs/hpsearch/*.json, same statistic as study.summarise (unsolved = budget + 1)
+# hyperparameter search table vs runs/hpsearch/*.json, same statistic as study.summarise
 import glob
 
 import numpy as np
@@ -265,9 +287,9 @@ for label, tag in (("`lr 2e-3`, 10 epochs", "lr2e3_ep10"), ("`lr 1e-3`, 8 epochs
                    ("`lr 1e-3`, 4 epochs", "lr1e3_ep4"), ("`lr 3e-4`, 4 epochs", "lr3e4_ep4")):
     rs = HP[tag]
     budget = rs[0]["config"]["total_timesteps"]
-    q1, med, q3 = np.percentile([r["steps_to_threshold"] if r["solved"] else budget + 1 for r in rs], [25, 50, 75])
-    f = lambda x: f">{budget:,}" if x > budget else f"{x:,.0f}"
-    tail = f"| {sum(r['solved'] for r in rs)}/{len(rs)} | {f(med)} | " + ("—" if q3 > budget else f"[{f(q1)}, {f(q3)}]") + " |"
+    (q1, _), (med, at_least), (q3, _) = (quantile(rs, budget, q) for q in (25, 50, 75))
+    med = f"{med:,.0f}" if med else f">{budget:,}" if at_least == budget else f"≥{at_least:,.0f}"
+    tail = f"| {sum(r['solved'] for r in rs)}/{len(rs)} | {med} | " + (f"[{q1:,.0f}, {q3:,.0f}]" if q3 else "—") + " |"
     rows = [l.replace("**", "") for l in LINES if l.replace("**", "").startswith(f"| {label}")]
     check(f"hp search row {tag}", len(rows) == 1 and rows[0].endswith(tail), (rows, tail))
 
@@ -396,7 +418,8 @@ else:
 alt = SHORT.split('alt="', 1)[1].split('"', 1)[0]
 for tag, label in (("baseline", "baseline"), ("no_advnorm", "no advantage normalisation"),
                    ("no_gae", "no GAE"), ("no_clip", "no ratio clipping")):
-    k = f"{label} {study[tag]['stt_median'] / 1000:.1f}k"
+    r = study[tag]
+    k = f"{label} {r['stt_median'] / 1000:.1f}k" if r["stt_median"] else f"{label} at least {r['stt_median_at_least'] / 1000:.1f}k"
     check(f"README alt text {tag}", k in alt, k)
 check("README alt text no_clip solved", f"with {study['no_clip']['solved']}/{study['no_clip']['n']} solved" in alt, alt)
 

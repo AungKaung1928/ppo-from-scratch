@@ -5,6 +5,7 @@
       "n": 16,
       "solved": 16,
       "stt_median": 63748.0,
+      "stt_median_at_least": null,
       "stt_q1": 62008.0,
       "stt_q3": 65636.0,
       "stt_iqr": 3628.0,
@@ -41,6 +42,7 @@
       "n": 16,
       "solved": 16,
       "stt_median": 71760.0,
+      "stt_median_at_least": null,
       "stt_q1": 65384.0,
       "stt_q3": 78260.0,
       "stt_iqr": 12876.0,
@@ -77,6 +79,7 @@
       "n": 16,
       "solved": 16,
       "stt_median": 64664.0,
+      "stt_median_at_least": null,
       "stt_q1": 62574.0,
       "stt_q3": 70384.0,
       "stt_iqr": 7810.0,
@@ -113,6 +116,7 @@
       "n": 16,
       "solved": 0,
       "stt_median": null,
+      "stt_median_at_least": 150000.0,
       "stt_q1": null,
       "stt_q3": null,
       "stt_iqr": null,
@@ -165,10 +169,12 @@
     {
       "tag": "no_clip",
       "p": 0.0008099919000809992,
-      "median_delta": 86253.0,
-      "ratio": 2.353030683315555,
+      "median_delta": null,
+      "ratio": null,
       "exact": false,
-      "n_resamples": 100000
+      "n_resamples": 100000,
+      "median_delta_at_least": 86252.0,
+      "ratio_at_least": 2.3530149965489113
     }
   ]
 }

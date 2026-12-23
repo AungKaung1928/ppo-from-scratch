@@ -48,3 +48,6 @@ jobs:
       # last_done, lambda = 1). Exits 1 on failure.
       - name: test_gae
         run: python test_gae.py
+      # study.py's median when seeds are unsolved: a lower bound, never an average with the placeholder.
+      - name: test_study
+        run: python test_study.py

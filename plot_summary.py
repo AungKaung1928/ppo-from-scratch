@@ -17,9 +17,11 @@ LABELS = {"baseline": "PPO baseline", "no_advnorm": "no advantage norm.",
 def main():
     with open(os.path.join(HERE, "runs", "summary.json")) as f:
         s = json.load(f)
-    rows = sorted(s["study"], key=lambda r: r["stt_median"])
+    rows = sorted(s["study"], key=lambda r: r["stt_median"] or r["stt_median_at_least"])
     fig, ax = plt.subplots(figsize=(7, 2.8), dpi=150)
     for y, r in enumerate(rows):
+        # half of the seeds unsolved: only a lower bound on the median is known, drawn as an open marker
+        med, bound = (r["stt_median"], "") if r["stt_median"] else (r["stt_median_at_least"], "at least ")
         lo, q3 = r["stt_q1"] / 1e3, r["stt_q3"]
         if q3 is None:  # fewer than 3/4 of the seeds solved: the upper quartile never reached the threshold
             ax.plot([lo, 200], [y, y], color="#9aa4b2", lw=2, ls="--")
@@ -27,9 +29,10 @@ def main():
         else:
             hi, note = q3 / 1e3, ""
             ax.plot([lo, hi], [y, y], color="#9aa4b2", lw=6, solid_capstyle="butt")
-        ax.plot(r["stt_median"] / 1e3, y, "o", color="#1f5fbf" if r["tag"] == "baseline" else "#3b3f45", ms=7)
-        text = f"{r['stt_median'] / 1e3:,.1f}k, {r['solved']}/{r['n']} solved" + (f", {note}" if note else "")
-        ax.text(r["stt_median"] / 1e3, y - 0.32, text, ha="center", va="bottom", fontsize=8)
+        color = "#1f5fbf" if r["tag"] == "baseline" else "#3b3f45"
+        ax.plot(med / 1e3, y, ">" if bound else "o", color=color, mfc="white" if bound else color, ms=7)
+        text = f"{bound}{med / 1e3:,.1f}k, {r['solved']}/{r['n']} solved" + (f", {note}" if note else "")
+        ax.text(med / 1e3, y - 0.32, text, ha="center", va="bottom", fontsize=8)
     ax.set_yticks(range(len(rows)), [LABELS[r["tag"]] for r in rows], fontsize=8)
     ax.invert_yaxis()
     ax.set_xlabel("environment steps to reach the return threshold (thousands), median and IQR, 16 seeds", fontsize=8)

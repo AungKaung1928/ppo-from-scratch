@@ -19,13 +19,15 @@ CENSORING
 A run that never reaches threshold inside the step budget has no
 steps-to-threshold. Dropping those runs and taking the median of the survivors
 is the standard way to make a bad configuration look good, so they are not
-dropped: an unsolved run is entered as `budget + 1`, which makes the median
-correct as long as fewer than half the runs fail, and reports as ">150000" when
-more than half do. The solved count is always printed next to it.
+dropped: an unsolved run is entered as `budget + 1`, which puts it after every
+solved run. The placeholder is only a rank, never a measured value, so a median or
+quartile that would average it in is reported as a lower bound instead (">=140736"
+when exactly half the runs fail, ">150000" when more do). The solved count is
+always printed next to it.
 
 SEEDS
 -----
-Study seeds are 0-7. The hyperparameter search used 100-103 and nothing else.
+Study seeds are 0-15. The hyperparameter search used 100-103 and nothing else.
 Those sets do not overlap, so the reported numbers are not the numbers that were
 tuned on.
 
@@ -91,6 +93,19 @@ def run_grid(spec, seeds, out, base=None):
     return results
 
 
+def censored_quantile(stt, budget, q):
+    """(value, None) when the quantile lies between solved runs, else (None, lower bound).
+
+    `stt` holds budget + 1 for unsolved runs. The bound is the last solved run below the
+    quantile, or the budget when every run around the quantile is unsolved.
+    """
+    s = np.sort(np.asarray(stt, dtype=float))
+    pos = q / 100 * (len(s) - 1)
+    if s[int(np.ceil(pos))] <= budget:
+        return float(np.percentile(s, q)), None
+    return None, float(min(s[int(pos)], budget))
+
+
 def summarise(results, budget):
     """Median and IQR of steps-to-threshold, unsolved runs entered as censored."""
     by = {}
@@ -101,16 +116,18 @@ def summarise(results, budget):
         rs.sort(key=lambda r: r["config"]["seed"])
         stt = np.array([r["steps_to_threshold"] if r["solved"] else budget + 1
                         for r in rs], dtype=float)
-        q1, med, q3 = np.percentile(stt, [25, 50, 75])
+        q1, q3 = (censored_quantile(stt, budget, q)[0] for q in (25, 75))
+        med, med_at_least = censored_quantile(stt, budget, 50)
         greedy = np.array([r["greedy_eval_mean"] for r in rs])
         rows.append({
             "tag": tag,
             "n": len(rs),
             "solved": int(sum(r["solved"] for r in rs)),
-            "stt_median": None if med > budget else float(med),
-            "stt_q1": None if q1 > budget else float(q1),
-            "stt_q3": None if q3 > budget else float(q3),
-            "stt_iqr": None if (q3 > budget or q1 > budget) else float(q3 - q1),
+            "stt_median": med,
+            "stt_median_at_least": med_at_least,
+            "stt_q1": q1,
+            "stt_q3": q3,
+            "stt_iqr": None if q1 is None or q3 is None else q3 - q1,
             "stt_all": [r["steps_to_threshold"] for r in rs],
             "greedy_median": float(np.median(greedy)),
             "greedy_q1": float(np.percentile(greedy, 25)),
@@ -126,8 +143,10 @@ def summarise(results, budget):
     return rows
 
 
-def fmt(x, budget):
-    return f">{budget}" if x is None else f"{int(x)}"
+def fmt(x, budget, at_least=None):
+    if x is not None:
+        return f"{int(x)}"
+    return f">{budget}" if at_least is None or at_least >= budget else f">={int(at_least)}"
 
 
 def print_table(rows, budget, title):
@@ -142,7 +161,7 @@ def print_table(rows, budget, title):
                else f"[{fmt(r['stt_q1'],budget)}, {fmt(r['stt_q3'],budget)}]")
         gi = f"[{r['greedy_q1']:.0f}, {r['greedy_q3']:.0f}]"
         print(f"  {r['tag']:<14} {r['solved']:>3}/{r['n']:<3} "
-              f"{fmt(r['stt_median'], budget):>9} {iqr:>18} "
+              f"{fmt(r['stt_median'], budget, r['stt_median_at_least']):>9} {iqr:>18} "
               f"{r['greedy_median']:>9.1f} {gi:>16}")
 
 
@@ -195,6 +214,9 @@ def significance(results, budget):
     if "baseline" not in by:
         return []
     base = by["baseline"]
+    base_med, _ = censored_quantile(base, budget, 50)
+    if base_med is None:
+        return []           # no ratio exists without a baseline median
     out = []
     print("\n  is the difference real? two-sided permutation test on the median,")
     print("  unsolved runs censored at budget+1, n_resamples = 100000")
@@ -203,11 +225,16 @@ def significance(results, budget):
         if tag == "baseline":
             continue
         p, n, exact = permutation_test(base, vals)
-        d = float(np.median(vals) - np.median(base))
-        out.append({"tag": tag, "p": p, "median_delta": d,
-                    "ratio": float(np.median(vals) / np.median(base)),
-                    "exact": exact, "n_resamples": n})
-        print(f"    {tag:<14} {d:>+14.0f} {np.median(vals)/np.median(base):>8.2f} "
+        med, at_least = censored_quantile(vals, budget, 50)
+        row = {"tag": tag, "p": p, "median_delta": None, "ratio": None,
+               "exact": exact, "n_resamples": n}
+        if med is None:     # only a lower bound is supported
+            row.update(median_delta_at_least=at_least - base_med, ratio_at_least=at_least / base_med)
+        else:
+            row.update(median_delta=med - base_med, ratio=med / base_med)
+        out.append(row)
+        ge, m = (">=", at_least) if med is None else ("", med)
+        print(f"    {tag:<14} {ge + format(m - base_med, '+.0f'):>14} {ge + format(m / base_med, '.2f'):>8} "
               f"{p:>10.4f}  {'exact' if exact else 'monte-carlo'}")
     return out
 
@@ -269,8 +296,9 @@ def main():
                 if r["tag"] == "baseline":
                     continue
                 if r["stt_median"] is None:
-                    print(f"    {r['tag']:<14} never reaches threshold in "
-                          f"{budget} steps ({r['solved']}/{r['n']} seeds solved)")
+                    f_ = r["stt_median_at_least"] / base_row["stt_median"]
+                    print(f"    {r['tag']:<14} >={f_:.2f}x baseline "
+                          f"({r['solved']}/{r['n']} seeds solved)")
                 else:
                     f_ = r["stt_median"] / base_row["stt_median"]
                     print(f"    {r['tag']:<14} {f_:>5.2f}x baseline "

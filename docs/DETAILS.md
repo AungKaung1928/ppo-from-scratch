@@ -26,7 +26,7 @@ flowchart LR
     S2["Step 2 — LQR baseline<br/>7/7 checks pass<br/>500.0 at 0 env steps"]
     S3["Step 3 — PPO from scratch<br/>first config 0/4, clipfrac 0.000<br/>adopted lr 2e-3 / 10 epochs: 4/4"]
     S4["Step 4 — seed study<br/>16/16 solved<br/>median 62,144 steps"]
-    S5["Step 5 — ablations<br/>no clip 8/16, 2.34x<br/>no GAE 1.11x, no adv-norm 1.04x"]
+    S5["Step 5 — ablations<br/>no clip 8/16, at least 2.26x<br/>no GAE 1.11x, no adv-norm 1.04x"]
     S6["Step 6 — MuJoCo, Gaussian policy<br/>6/6 env checks, 16/16 solved, 63,748<br/>no clip 0/16"]
     C["compare.py — basin<br/>PPO median 1.082 vs LQR 2.169 rad/s<br/>0.824 vs 2.435 m/s"]
     S1 --> S2 --> S3 --> S4 --> S5 --> S6
@@ -51,8 +51,8 @@ flowchart LR
 | PPO baseline (discrete) | steps-to-threshold, median | **62,144** | IQR [60,442, 63,448], 16/16 solved, 150k budget |
 | PPO baseline (discrete) | greedy eval, 100 episodes | **500.0** | median and worst seed |
 | no advantage normalisation | steps-to-threshold, median | 64,884 (1.04x) | 16/16, permutation p **0.054** |
-| no GAE (lambda = 1) | steps-to-threshold, median | 68,948 (1.11x) | 16/16, p 0.0006 |
-| **no ratio clipping** | steps-to-threshold, median | **145,368 (2.34x)** | **8/16** solved, p 0.0001 |
+| no GAE (lambda = 1) | steps-to-threshold, median | 68,948 (1.11x) | 16/16, p 0.0007 |
+| **no ratio clipping** | steps-to-threshold, median | **≥140,736 (≥2.26x)** | **8/16** solved, p 0.0001 |
 | LQR vs PPO basin | critical `theta_dot0` | **2.169** vs 1.082 rad/s | PPO median over 16 seeds, best 2.004 |
 | LQR vs PPO basin | critical `x_dot0` | **2.435** vs 0.824 m/s | PPO median over 16 seeds, best 1.935 |
 | MuJoCo plant, V1 | `qacc` vs `cartpole.accelerations()` | max abs **1.42e-14** | 5000 random states |
@@ -66,7 +66,7 @@ flowchart LR
 - **PPO matches LQR and pays 62,144 steps for it.** 16/16 seeds solve, median steps-to-threshold 62,144 (IQR [60,442, 63,448]), greedy return 500.0 on every seed; the LQR scores 500.0 having consumed 0 environment steps.
 - **Return saturates, so nothing is ranked on it.** Sweeping `R` from 0.01 to 100 rotates the LQR gain direction by 0.130 and moves return by 0.0, and a `Q = diag(0,0,1,1)` design with `rho = 1.0000` still scores 500.0 — steps 4–5 rank on steps-to-threshold, `compare.py` on the basin, and no reward curve appears in the repo.
 - **PPO's basin is half to a third of LQR's.** Critical `theta_dot0` 1.082 vs 2.169 rad/s and `x_dot0` 0.824 vs 2.435 m/s at identical nominal return; across seeds the critical `theta_dot0` spans 0.809 (seed 5) to 2.004 (seed 0) from identical hyperparameters (seed 2, 0.831, is the one that falls at step 18 from 1.5 rad/s) — the negative finding of the project.
-- **Only ratio clipping matters, by 2.34x.** Without it 8/16 discrete seeds solve (median 145,368, p = 0.0001); no GAE costs 1.11x (p = 0.0006), no advantage normalisation 1.04x (p = 0.054), and at 8 seeds those two came out in the reverse order, so only the large effect is resolved.
+- **Ratio clipping matters most, by at least 2.26x.** Without it 8/16 discrete seeds solve (median at least 140,736, p = 0.0001); no GAE costs 1.11x (p = 0.0007), no advantage normalisation 1.04x (p = 0.054), and at 8 seeds those two came out in the reverse order, so 8 seeds resolve only the large effect.
 - **Continuous actions cost 2.6%; removing the clip there is a failure mode.** Gaussian policy on the MuJoCo plant (verified identical to 1.42e-14): 63,748 median, 16/16, IQR overlapping the discrete run; without clipping 0/16 solve, the mean driven onto the actuator rail with 28.2% saturation, while the step-2 LQR gain transfers to that plant unchanged at 500.0.
 
 <details><summary><b>Status and step 1 — the environment</b></summary>
@@ -443,8 +443,8 @@ Search on seeds **100–103**, disjoint from the study seeds 0–15:
 | `lr 1e-3`, 8 epochs, 8 minibatches | 4/4 | 66,520 | [65,076, 69,772] |
 | `lr 1.5e-3`, 10 epochs | 4/4 | 73,412 | [68,910, 78,664] |
 | `lr 1e-3`, 10 epochs | 4/4 | 76,104 | [73,346, 85,050] |
-| `lr 2.5e-3`, 4 epochs | 3/4 | 112,104 | [83,832, 141,888] |
-| `lr 3e-4`, 10 epochs | 2/4 | 148,808 | — |
+| `lr 2.5e-3`, 4 epochs | 3/4 | 112,104 | — |
+| `lr 3e-4`, 10 epochs | 2/4 | ≥147,616 | — |
 | `lr 1e-3`, 4 epochs | 1/4 | >150,000 | — |
 | `lr 3e-4`, 4 epochs (first attempt) | 0/4 | >150,000 | — |
 
@@ -496,9 +496,10 @@ exact.
 
 A run that never reaches threshold has no steps-to-threshold. Dropping those and
 taking the median of the survivors is the standard way to make a bad
-configuration look good, so they are entered as `budget + 1` instead. The median
-is then correct whenever fewer than half the runs fail, and reports as
-`>150000` when more than half do. Solved counts are printed next to every
+configuration look good, so they are entered as `budget + 1` instead. That
+placeholder is a rank, not a measurement: a median or quartile that would average
+it in is reported as a lower bound, `>=` the last solved run when exactly half the
+runs fail and `>150000` when more than half do. Solved counts are printed next to every
 median.
 
 ---
@@ -511,13 +512,18 @@ median.
 |---|---|---|---|---|
 | baseline | 16/16 | 62,144 | 1.00x | — |
 | no advantage normalisation | 16/16 | 64,884 | 1.04x | **0.054** |
-| no GAE (lambda = 1) | 16/16 | 68,948 | 1.11x | 0.0006 |
-| **no ratio clipping** | **8/16** | **145,368** | **2.34x** | 0.0001 |
+| no GAE (lambda = 1) | 16/16 | 68,948 | 1.11x | 0.0007 |
+| **no ratio clipping** | **8/16** | **≥140,736** | **≥2.26x** | 0.0001 |
 
-**Ratio clipping is the only one that actually matters, and it matters by a
-lot.** Half the seeds never reach threshold without it. The other two are
-measurable but small: GAE is worth 11% of the sample budget here, and advantage
-normalisation is not distinguishable from noise at the 5% level on this task.
+**Ratio clipping matters most, by a lot.** Half the seeds never reach threshold
+without it. GAE is a small but resolved effect: 11% more steps without it, p 0.0007.
+Advantage normalisation is not distinguishable from noise at the 5% level on this
+task.
+
+Corrected 2026-12-23: this said "only ratio clipping matters" and gave 145,368 steps (2.34x) without it. The repo's own no-GAE result contradicts the first; the second averaged a real run with the placeholder for unsolved runs. With exactly 8 of 16
+solved, the median lies between the slowest solved run (140,736) and the first
+unsolved one, whose step count is unknown. The permutation p does not depend on the
+placeholder: 150,001 and 10,000,000 give the same value.
 
 That ordering is task-specific and the reason is visible in the setup. Cart-pole
 episodes are short and `gamma = 0.99` over 128-step rollouts, so `lambda = 1`
@@ -817,15 +823,15 @@ Same three switches, same 16 seeds, same budget.
 | baseline | 16/16 | 63,748 | 1.00x | — | 0.136 | 0.5% |
 | no advantage normalisation | 16/16 | 64,664 | 1.01x | **0.73** | 0.144 | 0.1% |
 | no GAE (lambda = 1) | 16/16 | 71,760 | 1.13x | 0.0032 | 0.218 | 0.8% |
-| **no ratio clipping** | **0/16** | **>150,000** | **2.35x** | 0.0008 | 0.088 | **28.2%** |
+| **no ratio clipping** | **0/16** | **>150,000** | **≥2.35x** | 0.0008 | 0.088 | **28.2%** |
 
 Side by side with step 5:
 
 | ablation | discrete | continuous |
 |---|---|---|
 | no advantage normalisation | 1.04x, 16/16, p=0.054 | 1.01x, 16/16, p=0.73 |
-| no GAE | 1.11x, 16/16, p=0.0006 | 1.13x, 16/16, p=0.0032 |
-| **no ratio clipping** | **2.34x, 8/16 solved** | **2.35x, 0/16 solved** |
+| no GAE | 1.11x, 16/16, p=0.0007 | 1.13x, 16/16, p=0.0032 |
+| **no ratio clipping** | **≥2.26x, 8/16 solved** | **≥2.35x, 0/16 solved** |
 
 **The ordering survives the change of action space; the magnitude of the top
 effect does not.** Without clipping the discrete policy still gets half its
