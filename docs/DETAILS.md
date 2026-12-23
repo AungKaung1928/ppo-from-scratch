@@ -57,7 +57,7 @@ flowchart LR
 | LQR vs PPO basin | critical `x_dot0` | **2.435** vs 0.824 m/s | PPO median over 16 seeds, best 1.935 |
 | MuJoCo plant, V1 | `qacc` vs `cartpole.accelerations()` | max abs **1.42e-14** | 5000 random states |
 | step-2 `K` on the MuJoCo plant | mean return, 100 episodes | **500.0** | bang-bang and continuous, min 500 |
-| PPO continuous (Gaussian) | steps-to-threshold, median | **63,748** | IQR [62,008, 65,636], 16/16, 2.6% over discrete |
+| PPO continuous (Gaussian) | steps-to-threshold, median | **63,748** | IQR [62,008, 65,636], 16/16; 2.6% over discrete, not resolved (p 0.12) |
 | **continuous, no ratio clipping** | solved | **0/16** | >150,000, saturation 28.2%, median greedy return 126 |
 | cost | one 150k-step run | **11.4 s** | 13,187 env steps/s, `torch.set_num_threads(1)` |
 
@@ -67,7 +67,7 @@ flowchart LR
 - **Return saturates, so nothing is ranked on it.** Sweeping `R` from 0.01 to 100 rotates the LQR gain direction by 0.130 and moves return by 0.0, and a `Q = diag(0,0,1,1)` design with `rho = 1.0000` still scores 500.0 — steps 4–5 rank on steps-to-threshold, `compare.py` on the basin, and no reward curve appears in the repo.
 - **PPO's basin is half to a third of LQR's.** Critical `theta_dot0` 1.082 vs 2.169 rad/s and `x_dot0` 0.824 vs 2.435 m/s at identical nominal return; across seeds the critical `theta_dot0` spans 0.809 (seed 5) to 2.004 (seed 0) from identical hyperparameters (seed 2, 0.831, is the one that falls at step 18 from 1.5 rad/s) — the negative finding of the project.
 - **Ratio clipping matters most, by at least 2.26x.** Without it 8/16 discrete seeds solve (median at least 140,736, p = 0.0001); no GAE costs 1.11x (p = 0.0007), no advantage normalisation 1.04x (p = 0.054), and at 8 seeds those two came out in the reverse order, so 8 seeds resolve only the large effect.
-- **Continuous actions cost 2.6%; removing the clip there is a failure mode.** Gaussian policy on the MuJoCo plant (verified identical to 1.42e-14): 63,748 median, 16/16, IQR overlapping the discrete run; without clipping 0/16 solve, the mean driven onto the actuator rail with 28.2% saturation, while the step-2 LQR gain transfers to that plant unchanged at 500.0.
+- **Continuous actions show no resolved extra cost; removing the clip there is a failure mode.** Gaussian policy on the MuJoCo plant (verified identical to 1.42e-14): 63,748 median, 16/16, 2.6% over the discrete run (p = 0.12); without clipping 0/16 solve, with 28.2% saturation and, in 8 of the 16 final policies, a mean outside the actuator range on at least a third of the steps, while the step-2 LQR gain transfers to that plant unchanged at 500.0.
 
 <details><summary><b>Status and step 1 — the environment</b></summary>
 
@@ -803,14 +803,15 @@ Same protocol as step 4: seeds 0-15, 150k-step budget, "solved" = mean return
 | discrete, `ppo.py` (step 4) | 16/16 | 62,144 | [60,442, 63,448] | 500.0 |
 | **continuous, `ppo_continuous.py`** | **16/16** | **63,748** | **[62,008, 65,636]** | **500.0** |
 
-**Moving from two discrete actions to a one-dimensional Gaussian costs 2.6% of
-the sample budget on this task, and the IQRs overlap.** That is a smaller gap
-than expected. It is not evidence that continuous control is free in general —
-it is evidence that on a plant this small, with the action range matched to the
-force the discrete policy was already applying, the extra difficulty of learning
-a mean *and* a standard deviation is nearly paid for by the finer control
-authority. The saturation numbers below are why: the tuned policy barely uses
-the continuous range.
+**Moving from two discrete actions to a one-dimensional Gaussian shows no resolved
+cost on this task.** The median is 2.6% higher, the IQRs overlap, and the
+permutation test of step 5 between the two sets of 16 seeds gives p = 0.12. That
+is not evidence that continuous control is free: a difference of this size needs
+more seeds, and the plant is small, with the action range matched to the force the
+discrete policy was already applying. The saturation numbers below show that the
+tuned policy barely uses the ends of the continuous range.
+
+*Corrected 2026-12-24: this said that the move "costs 2.6% of the sample budget".*
 
 16 runs, 73.5 s wall at 4-way parallel, median 21.9 s per run.
 
@@ -838,19 +839,26 @@ effect does not.** Without clipping the discrete policy still gets half its
 seeds to threshold. The Gaussian policy gets none — 0/16, median greedy return
 126 against a 500 cap.
 
-The failure mechanism is visible in the two right-hand columns and it is
-specific to the continuous case. `no_clip` ends with the *smallest* sigma of any
-config (0.088) and by far the *largest* saturation fraction (28.2%, up to 80.6%
-on the worst seed). A Gaussian with sigma = 0.088 only puts 28% of its mass
-outside [-1, 1] if the mean sits at roughly +-0.95 — the mean has been driven
-onto the actuator rail while the standard deviation collapsed around it. That is
-the unclipped update doing exactly what clipping exists to prevent: with an
-importance ratio unbounded above on a continuous density, one favourable
-minibatch moves the mean as far as the gradient points, and the nine remaining
-epochs on that same batch reinforce a policy that is already off the plant's
-control range. The discrete policy cannot do this — a categorical ratio is
-bounded by `1 / pi_old(a)` on a two-element support, and the worst it can do is
-become deterministic between two actions that are both executable.
+`no_clip` ends with the *smallest* sigma of any config (0.088) and by far the
+*largest* saturation fraction (28.2%, up to 80.6% on the worst seed). The two
+columns are not from the same moment: sigma is read at the end of training, the
+saturation is an average over the whole run. So the final policies were rolled out
+as well (`final_policy_check.py` → `runs_c/final_policies.json`, share of steps with
+the action mean outside [-1, 1]). They split in two halves. In 8 of 16 seeds the
+mean is outside the range on 34-84% of the steps: there the mean was driven past
+the actuator limit while the standard deviation shrank. In the other 8 it is outside
+on at most 3.4% of the steps, and these seeds did not solve the task either. With
+clipping, or without GAE or advantage normalisation, no seed goes above 0.2%.
+
+So a mean beyond the limit is what happens in half of the failures, not the cause of
+all of them. It fits an importance ratio that is unbounded above on a continuous
+density: one favourable minibatch can move the mean far, and the remaining epochs on
+the same batch reinforce it. That chain was not tested. The discrete policy cannot
+fail this way: the worst it can do is become deterministic between two actions that
+are both executable.
+
+*Corrected 2026-12-24: this said that the mean sits at about ±0.95 in general, worked
+out from the median sigma and the median saturation.*
 
 So the honest step-6 conclusion is narrower than "clipping matters more in
 continuous control". It is: **on an action space where the policy can place mass

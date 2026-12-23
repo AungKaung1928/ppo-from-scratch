@@ -9,4 +9,5 @@ runs/*
 *.pt
 runs_c/*
 !runs_c/summary.json
+!runs_c/final_policies.json
 !runs_c/study/

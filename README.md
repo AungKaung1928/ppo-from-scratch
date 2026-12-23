@@ -10,11 +10,13 @@ PPO written from scratch on a hand-written cart-pole, measured against an LQR co
 | PPO baseline (discrete) | steps-to-threshold, median | **62,144** | IQR [60,442, 63,448], 16/16 solved, 150k budget |
 | **no ratio clipping** | steps-to-threshold, median | **≥140,736 (≥2.26x)** | **8/16** solved, p 0.0001 |
 | LQR vs PPO basin | critical `theta_dot0` | **2.169** vs 1.082 rad/s | PPO median over 16 seeds, best 2.004 |
-| PPO continuous (Gaussian) | steps-to-threshold, median | **63,748** | IQR [62,008, 65,636], 16/16, 2.6% over discrete |
+| PPO continuous (Gaussian) | steps-to-threshold, median | **63,748** | IQR [62,008, 65,636], 16/16; 2.6% over discrete, not resolved (p 0.12) |
 
 Ratio clipping matters most: without it 8 of 16 seeds solve, at 2.26x the steps or more. GAE is worth about 11% of the steps (p 0.0007); advantage normalisation is not resolved (p 0.054). The basin gap is the negative finding. No gymnasium, no RL library, no scipy. Every table, the ablations and the MuJoCo step: [docs/DETAILS.md](docs/DETAILS.md). Walkthrough: https://aungkaung1928.github.io/projects/ppo-from-scratch.html
 
 Corrected 2026-12-23: this said "only ratio clipping matters" and gave 145,368 steps (2.34x) without it. The repo's own no-GAE result contradicts the first; the second averaged a real run with the placeholder for unsolved runs.
+
+Corrected 2026-12-24: this said that continuous actions cost 2.6 % more steps. A permutation test between the two sets of 16 seeds gives p 0.12, so 16 seeds do not show a difference.
 
 ## Quick start
 

@@ -8,6 +8,8 @@ Run:  python test_readme.py
 import json
 import os
 
+import numpy as np
+
 HERE = os.path.dirname(os.path.abspath(__file__))
 FAILED = []
 
@@ -16,6 +18,17 @@ def check(name, ok, detail=""):
     print(f"  {'ok  ' if ok else 'FAIL'}  {name}" + (f"   {detail}" if detail else ""))
     if not ok:
         FAILED.append(name)
+
+
+def permutation_p(a, b, n=100_000):
+    """study.permutation_test with its default seed; study.py itself needs torch, which this check runs without."""
+    pool, rng = np.array(a + b, dtype=float), np.random.default_rng(0)
+    gap = abs(np.median(pool[:len(a)]) - np.median(pool[len(a):]))
+    hits = 0
+    for _ in range(n):
+        p = rng.permutation(pool)
+        hits += abs(np.median(p[:len(a)]) - np.median(p[len(a):])) >= gap - 1e-12
+    return (hits + 1) / (n + 1)
 
 
 with open(os.path.join(HERE, "runs", "summary.json")) as f:
@@ -87,9 +100,10 @@ cstudy = {r["tag"]: r for r in SC["study"]}
 csig = {r["tag"]: r for r in SC["significance"]}
 cb = cstudy["baseline"]
 cost = cb["stt_median"] / b["stt_median"] - 1
+cost_p = permutation_p(b["stt_all"], cb["stt_all"])
 l = line("PPO continuous (Gaussian)", "steps-to-threshold")
 check("continuous row", f"**{cb['stt_median']:,.0f}** | IQR [{cb['stt_q1']:,.0f}, {cb['stt_q3']:,.0f}], "
-      f"{cb['solved']}/{cb['n']}, {100 * cost:.1f}% over discrete" in l, l)
+      f"{cb['solved']}/{cb['n']}; {100 * cost:.1f}% over discrete, not resolved (p {cost_p:.2f})" in l and l in SHORT, l)
 l = line("**continuous, no ratio clipping**", "solved")
 cn = cstudy["no_clip"]
 check("continuous no_clip row", f"**{cn['solved']}/{cn['n']}**" in l and f"median greedy return {cn['greedy_median']:.0f}" in l, l)
@@ -112,7 +126,16 @@ for tag, label in (("baseline", "baseline"), ("no_advnorm", "no advantage normal
     check(f"continuous {tag} sigma + saturation", CTAB[label].endswith(
         f"| {r['final_sigma_median']:.3f} | {'**' + sat + '**' if tag == 'no_clip' else sat} |"), CTAB[label])
 check("no_clip saturation max", f"up to {100 * cn['saturation_max']:.1f}%" in "\n".join(LINES))
-check("continuous cost sentence", f"costs {100 * cost:.1f}% of" in "\n".join(LINES))
+check("continuous cost sentence", cost_p > 0.05 and f"median is {100 * cost:.1f}% higher" in "\n".join(LINES)
+      and f"gives p = {cost_p:.2f}." in "\n".join(LINES), cost_p)
+with open(os.path.join(HERE, "runs_c", "final_policies.json")) as f:
+    OUTSIDE = json.load(f)["mean_outside_range"]
+far = [v for v in OUTSIDE["no_clip"] if v > 1 / 3]
+near = [v for v in OUTSIDE["no_clip"] if v <= 1 / 3]
+check("no_clip final action mean", f"In {len(far)} of {len(OUTSIDE['no_clip'])} seeds the mean is outside the range on "
+      f"{100 * min(far):.0f}-{100 * max(far):.0f}% of the steps" in " ".join(" ".join(LINES).split())
+      and f"other {len(near)} it is outside on at most {100 * max(near):.1f}% of the steps" in " ".join(" ".join(LINES).split()))
+check("other configs keep the mean inside", max(max(v) for k, v in OUTSIDE.items() if k != "no_clip") < 0.002)
 # remaining cells of the step-6 tables: discrete row, baseline/p/no_clip cells, side-by-side table
 row = (f"| discrete, `ppo.py` (step 4) | {b['solved']}/{b['n']} | {b['stt_median']:,.0f} | "
        f"[{b['stt_q1']:,.0f}, {b['stt_q3']:,.0f}] | {b['greedy_median']:.1f} |")
@@ -182,7 +205,6 @@ for tag, label in (("no_gae", "no GAE"), ("no_advnorm", "no advantage normalisat
     check(f"8 vs 16 seeds row {tag}", row8 in LINES and f"{r16:.2f}" == f"{sig[tag]['ratio']:.2f}", row8)
 
 # runs/summary.json and runs_c/summary.json themselves: per-ablation stats are exactly study.summarise() over the raw runs
-import numpy as np  # noqa: E402
 
 
 def quantile(rs, cap, q):
